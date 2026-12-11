@@ -1,20 +1,41 @@
-name: Build debug APK
-on: [workflow_dispatch, push, pull_request]
+name: Build SpeedVoice GPS
+on:
+  push:
+    branches: [gps-v1.0]
+  workflow_dispatch:
 permissions:
   contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-      - name: Use preinstalled Android SDK
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test GPS matcher
+        run: |
+          mkdir -p /tmp/sv-test
+          javac -d /tmp/sv-test app/src/main/java/ie/speedvoice/RoadMatch.java tests/RoadMatchTest.java
+          java -cp /tmp/sv-test ie.speedvoice.RoadMatchTest
+      - name: Download public OSM data and build offline database
         shell: bash
         run: |
-          echo "ANDROID_HOME=$ANDROID_HOME"
+          set -euxo pipefail
+          python -m pip install 'osmium==4.3.2'
+          mkdir -p app/src/main/assets
+          curl --retry 4 --retry-delay 3 --fail --location --connect-timeout 30 --max-time 600 'https://download.geofabrik.de/europe/ireland-and-northern-ireland-latest.osm.pbf' -o /tmp/ireland.osm.pbf
+          python tools/build_roads.py /tmp/ireland.osm.pbf app/src/main/assets/roads.db
+          sha256sum app/src/main/assets/roads.db | cut -d' ' -f1 > app/src/main/assets/roads-build.txt
+          gzip -c app/src/main/assets/roads.db > roads-ireland-odbl.db.gz
+          cp DATA_LICENSE.md app/src/main/assets/DATA_LICENSE.md
+      - name: Use preinstalled Android SDK
+        run: |
           if [[ ! -f "$ANDROID_HOME/platforms/android-35/android.jar" || ! -d "$ANDROID_HOME/build-tools/35.0.0" ]]; then
             sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
           fi
@@ -22,46 +43,22 @@ jobs:
         with:
           gradle-version: '8.9'
       - run: gradle --no-daemon assembleDebug
-      - uses: actions/upload-artifact@v4
-        with:
-          name: SpeedVoice-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-
-      - name: Publish experimental debug APK as prerelease
-        if: ${{ github.ref == 'refs/heads/v1.0.1-car-projection' || github.ref == 'refs/heads/v1.0-car' || github.ref == 'refs/heads/v0.8.2-speech-diagnostics' || github.ref == 'refs/heads/v0.9-widget-voice' || github.ref == 'refs/heads/v0.9.1-beep-navigation-priority' }}
+      - name: Publish APK and ODbL data
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         shell: bash
         run: |
           set -euo pipefail
-          if [[ "${GITHUB_REF}" == "refs/heads/v1.0.1-car-projection" ]]; then
-            TAG="v1.0.1-car-projection"
-            APK="SpeedVoice-Car-v1.0.1-debug.apk"
-            TITLE="SpeedVoice Car v1.0.1 — experimental Android Auto receiver recognition"
-          elif [[ "${GITHUB_REF}" == "refs/heads/v1.0-car" ]]; then
-            TAG="v1.0-car"
-            APK="SpeedVoice-Car-v1.0-debug.apk"
-            TITLE="SpeedVoice Car v1.0 — experimental Android 11+ companion"
-          elif [[ "${GITHUB_REF}" == "refs/heads/v0.9.1-beep-navigation-priority" ]]; then
-            TAG="v0.9.1-beep-navigation-priority"
-            APK="SpeedVoice-v0.9.1-debug.apk"
-            TITLE="SpeedVoice v0.9.1 — beep and Maps voice priority (experimental)"
-          elif [[ "${GITHUB_REF}" == "refs/heads/v0.9-widget-voice" ]]; then
-            TAG="v0.9-widget-voice"
-            APK="SpeedVoice-v0.9-debug.apk"
-            TITLE="SpeedVoice v0.9 — widget and voice diagnostics (experimental)"
-          else
-            TAG="v0.8.2-speech-diagnostics"
-            APK="SpeedVoice-v0.8.2-debug.apk"
-            TITLE="SpeedVoice v0.8.2 — experimental debug APK"
-          fi
-          cp app/build/outputs/apk/debug/app-debug.apk "$APK"
+          cp app/build/outputs/apk/debug/app-debug.apk SpeedVoice-GPS-v1.0-debug.apk
+          TAG="gps-v1.0"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$APK" --clobber
+            gh release upload "$TAG" SpeedVoice-GPS-v1.0-debug.apk roads-ireland-odbl.db.gz DATA_LICENSE.md --clobber
           else
-            gh release create "$TAG" "$APK" --target "$GITHUB_SHA" --prerelease \
-              --title "$TITLE" \
-              --notes "Experimental test build, not verified for real-world driving. Do not rely on speed-limit or overspeed announcements; follow road signs and the vehicle speedometer. Test only while safely parked. Debug builds may require removing older differently signed APKs."
+            gh release create "$TAG" SpeedVoice-GPS-v1.0-debug.apk roads-ireland-odbl.db.gz DATA_LICENSE.md --target "$GITHUB_SHA" --prerelease --title "SpeedVoice GPS v1.0 — experimental offline Ireland" --notes "Experimental, not a validated safety system. Offline road data © OpenStreetMap contributors (ODbL 1.0); sourced from the public Geofabrik extract. Data may be wrong, incomplete or stale. Use posted signs and vehicle speedometer. Setup and test while parked. No accessibility or internet permission. Android 11+; actual car audio routing untested."
           fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SpeedVoice-GPS-debug-apk
+          path: SpeedVoice-GPS-v1.0-debug.apk
+          if-no-files-found: error

@@ -1,15 +1,9 @@
 package ie.speedvoice;
-import android.os.SystemClock;
 final class State {
- static volatile boolean running=false;
- static volatile int fixedTarget=-1;
- static volatile boolean muted=false;
- static volatile String readerDiagnostic="Inactive";
- static volatile String voiceDiagnostic="Voice service not started";
- static volatile String status="Idle";
- static volatile int limit=-1;
+ static volatile boolean running=false,muted=false;
+ static volatile String status="Idle",voiceDiagnostic="Voice not started",data="Preparing offline data";
  static volatile float speed=Float.NaN;
- static volatile long speedAt=0;
- static float freshSpeed(){return SystemClock.elapsedRealtime()-speedAt<=3500?speed:Float.NaN;}
- static void clearGps(){speed=Float.NaN;speedAt=0;}
+ static volatile int limit=0;
+ static String describe(int l){return l>0?l+" km/h":l<0?(-l)+" mph":"Unavailable";}
+ static float kmh(int l){return l>0?l:-l*1.609344f;}
 }

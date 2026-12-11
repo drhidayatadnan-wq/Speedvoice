@@ -1,99 +1,118 @@
 package ie.speedvoice;
+import android.Manifest;
 import android.app.*;
 import android.content.*;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
-import android.graphics.*;
-import android.graphics.drawable.Drawable;
 import android.location.*;
 import android.os.*;
-import android.Manifest;
-
-public class GpsService extends Service implements LocationListener {
- private static final String CHANNEL="monitor";
- private static final int NOTIFICATION_ID=1;
- private LocationManager lm;
- private NotificationManager nm;
- private Bitmap logo;
- private FixedSpeedAlerts fixed;
- private String lastDisplay="";
+import android.speech.tts.TextToSpeech;
+import java.util.Locale;
+import java.util.concurrent.*;
+public final class GpsService extends Service implements LocationListener {
+ private static final int ID=1;
  private final Handler h=new Handler(Looper.getMainLooper());
- private final Runnable refresh=new Runnable(){public void run(){if(!State.running)return;if(fixed!=null)fixed.tick();updateNotification(false);h.postDelayed(this,1000);}};
+ private final ExecutorService worker=Executors.newSingleThreadExecutor();
+ private volatile RoadDb roads;
+ private volatile boolean closed=false;
+ private boolean busy=false,ready=false,dbFresh=false;
+ private LocationManager lm;
+ private TextToSpeech tts;
+ private SpeechGate gate;
+ private int candidate=0,count=0,announced=0;
+ private long fixAt=0,matchAt=0,firstMatch=0,lastWarning=-100000,aboveSince=-1;
+ private long sequence=0;
+ private static final String CHANNEL="gps_monitor";
+ private final Runnable watchdog=new Runnable(){public void run(){if(closed||!State.running)return;
+  long now=SystemClock.elapsedRealtime();
+  if(now-fixAt>3500){State.speed=Float.NaN;invalidate("GPS unavailable");}
+  else if(now-matchAt>3500)invalidate("Road limit unavailable");
+  notifyStatus();h.postDelayed(this,1000);
+ }};
  @Override public IBinder onBind(Intent i){return null;}
- private PendingIntent action(String name,int code){
-  return PendingIntent.getService(this,code,new Intent(this,GpsService.class).setAction(name),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
+ private boolean accepted(){return getSharedPreferences("prefs",MODE_PRIVATE).getBoolean("gps_consent",false);}
+ private PendingIntent action(String s,int n){return PendingIntent.getService(this,n,new Intent(this,GpsService.class).setAction(s),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);}
+ private Notification notification(){
+  String detail="GPS: "+(Float.isNaN(State.speed)?"unavailable":Math.round(State.speed)+" km/h")+" | Recorded limit: "+State.describe(State.limit);
+  PendingIntent open=PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
+  return new Notification.Builder(this,CHANNEL).setSmallIcon(R.drawable.ic_stat_speedvoice).setContentTitle("SpeedVoice GPS — "+(State.muted?"muted":"experimental")).setContentText(detail).setStyle(new Notification.BigTextStyle().bigText(detail+"\n"+State.status+"\nCheck road signs and speedometer.")).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true).setVisibility(Notification.VISIBILITY_PRIVATE)
+  .addAction(new Notification.Action.Builder((android.graphics.drawable.Icon)null,State.muted?"Unmute":"Mute",action("MUTE",2)).build())
+  .addAction(new Notification.Action.Builder((android.graphics.drawable.Icon)null,"Stop",action("STOP",1)).build()).build();
  }
- private Bitmap makeLogo(){
-  Bitmap bmp=Bitmap.createBitmap(144,144,Bitmap.Config.ARGB_8888);
-  Canvas c=new Canvas(bmp);c.drawColor(Color.rgb(19,38,61));
-  Drawable d=getDrawable(R.drawable.speedvoice_icon_foreground);
-  if(d!=null){d.setBounds(0,0,144,144);d.draw(c);}return bmp;
- }
- private String title(float speed,int limit){
-  if(!State.running)return "SpeedVoice • Starting";
-  if(Float.isNaN(speed)||limit<=0)return "SpeedVoice • Data unavailable";
-  int tolerance=getSharedPreferences("prefs",MODE_PRIVATE).getInt("tolerance",0);
-  return State.fixedTarget>0?(speed>limit?"SpeedVoice • Above fixed target":"SpeedVoice • Fixed target mode"):(speed>limit+tolerance?"SpeedVoice • OVERSPEED":"SpeedVoice • Monitoring");
- }
- private String details(float speed,int limit){
-  return "GPS: "+(Float.isNaN(speed)?"unavailable":Math.round(speed)+" km/h")+"  |  "+(State.fixedTarget>0?"Fixed target: ":"Limit: ")+(limit<=0?"unavailable":limit+" km/h");
- }
- private Notification notification(float speed,int limit){
-  boolean over=State.running&&!Float.isNaN(speed)&&limit>0&&speed>limit+(State.fixedTarget>0?0:getSharedPreferences("prefs",MODE_PRIVATE).getInt("tolerance",0));
-  String line=details(speed,limit);
-  String info=(State.muted?"Alerts muted. ":"Alerts enabled. ")+(State.fixedTarget>0?"User-selected target, not a road limit. ":limit<=0?"Keep Google Maps visible. ":"")+ (Float.isNaN(speed)?"Waiting for reliable GPS. ":"")+"Check road signs and vehicle speedometer.";
-  PendingIntent open=PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
-  return new Notification.Builder(this,CHANNEL)
-   .setSmallIcon(R.drawable.ic_stat_speedvoice).setLargeIcon(logo)
-   .setColor(over?Color.rgb(215,40,40):Color.rgb(30,100,165))
-   .setContentTitle(title(speed,limit)+(State.muted?" • Muted":""))
-   .setContentText(line).setStyle(new Notification.BigTextStyle().bigText(line+"\n"+info))
-   .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false)
-   .setVisibility(Notification.VISIBILITY_PRIVATE)
-   .addAction(new Notification.Action.Builder((android.graphics.drawable.Icon)null,State.muted?"Unmute":"Mute",action("TOGGLE_MUTE",2)).build())
-   .addAction(new Notification.Action.Builder((android.graphics.drawable.Icon)null,"Stop",action("STOP",1)).build())
-   .build();
- }
- private void updateNotification(boolean force){
-  if(nm==null||!State.running)return;
-  float speed=State.freshSpeed();int limit=State.fixedTarget>0?State.fixedTarget:State.limit;
-  String key=title(speed,limit)+details(speed,limit)+State.muted;
-  if(!force&&key.equals(lastDisplay))return;
-  try{nm.notify(NOTIFICATION_ID,notification(speed,limit));lastDisplay=key;SpeedWidget.refresh(this);}catch(RuntimeException ignored){}
- }
- @Override public int onStartCommand(Intent i,int flags,int id){
-  String cmd=i==null?null:i.getAction();
+ private void notifyStatus(){try{getSystemService(NotificationManager.class).notify(ID,notification());}catch(RuntimeException ignored){}}
+ @Override public int onStartCommand(Intent intent,int flags,int id){
+  String cmd=intent==null?null:intent.getAction();
   if("STOP".equals(cmd)){stopSelf();return START_NOT_STICKY;}
-  if("TOGGLE_MUTE".equals(cmd)){
-   if(State.running){State.muted=!State.muted;if(fixed!=null&&State.muted)fixed.cancel();updateNotification(true);}else stopSelf();
-   return START_NOT_STICKY;
-  }
-  if(!Consent.accepted(this)){stopSelf();return START_NOT_STICKY;}
-  if(State.running){updateNotification(true);return START_NOT_STICKY;}
-  if(checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED){stopSelf();return START_NOT_STICKY;}
-  nm=getSystemService(NotificationManager.class);
-  nm.createNotificationChannel(new NotificationChannel(CHANNEL,"SpeedVoice monitoring",NotificationManager.IMPORTANCE_LOW));
-  logo=makeLogo();State.muted=false;State.limit=-1;State.fixedTarget=getSharedPreferences("prefs",MODE_PRIVATE).getInt("fixed_target",-1);State.clearGps();
+  if("MUTE".equals(cmd)){if(State.running){State.muted=!State.muted;if(gate!=null)gate.cancel();notifyStatus();}else stopSelf();return START_NOT_STICKY;}
+  if(State.running)return START_NOT_STICKY;
+  if(!accepted()||checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED){stopSelf();return START_NOT_STICKY;}
   try{
-   startForeground(NOTIFICATION_ID,notification(Float.NaN,State.fixedTarget),ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
-   lm=getSystemService(LocationManager.class);lm.removeUpdates(this);
-   State.running=true;State.status=State.fixedTarget>0?"Fixed GPS target — not a road limit":"Waiting for Google Maps and GPS";if(State.fixedTarget>0)fixed=new FixedSpeedAlerts(this,h);SpeedWidget.refresh(this);
+   NotificationManager nm=getSystemService(NotificationManager.class);nm.createNotificationChannel(new NotificationChannel(CHANNEL,"GPS monitoring",NotificationManager.IMPORTANCE_LOW));
+   State.status="Starting offline road database";State.running=true;State.muted=false;State.limit=0;State.speed=Float.NaN;
+   startForeground(ID,notification(),ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
+   tts=new TextToSpeech(this,result->h.post(()->{if(closed||result!=TextToSpeech.SUCCESS||tts==null)return;
+    int lang=tts.setLanguage(Locale.UK);if(lang<TextToSpeech.LANG_AVAILABLE)lang=tts.setLanguage(Locale.ENGLISH);
+    if(lang<TextToSpeech.LANG_AVAILABLE){State.voiceDiagnostic="English voice data unavailable";return;}
+    gate=new SpeechGate(this,tts,h);State.voiceDiagnostic="Voice ready";
+   }));
+   worker.execute(()->{
+    try{RoadDb r=new RoadDb(this);if(closed){r.close();return;}roads=r;boolean fresh=r.fresh();String date=r.sourceDate.isEmpty()?r.builtDate:r.sourceDate;
+     h.post(()->{if(closed)return;ready=true;dbFresh=fresh;State.data="Offline OSM extract: "+date+(fresh?"":" — expired or date invalid");if(!fresh)State.status="Road data expired or invalid — alerts disabled";});
+    }catch(Exception e){h.post(()->{if(!closed){State.data="Offline database could not be opened";State.status="No road data — alerts disabled";}});}
+   });
+   lm=getSystemService(LocationManager.class);
    lm.requestLocationUpdates(LocationManager.GPS_PROVIDER,1000,0,this,Looper.getMainLooper());
-   h.removeCallbacks(refresh);h.post(refresh);
-  }catch(Exception e){State.status="GPS unavailable: check permission and location";SpeedWidget.refresh(this);stopSelf();}
+   h.removeCallbacks(watchdog);h.postDelayed(watchdog,1000);
+  }catch(Exception e){State.status="GPS start failed";stopSelf();}
   return START_NOT_STICKY;
  }
- @Override public void onLocationChanged(Location l){
-  long now=SystemClock.elapsedRealtime(),age=now-l.getElapsedRealtimeNanos()/1000000;
-  if(!l.hasSpeed()||age<0||age>3000||!l.hasAccuracy()||l.getAccuracy()>30||(l.hasSpeedAccuracy()&&l.getSpeedAccuracyMetersPerSecond()>2)){State.clearGps();return;}
-  State.speed=l.getSpeed()*3.6f;State.speedAt=now;
+ private void invalidate(String why){
+  if(State.limit!=0&&gate!=null)gate.cancel();
+  State.limit=0;candidate=0;count=0;firstMatch=0;aboveSince=-1;lastWarning=-100000;announced=0;
+  if(ready&&!dbFresh)State.status="Road data expired or invalid — alerts disabled";else if(ready)State.status=why;
  }
- @Override public void onProviderDisabled(String provider){State.clearGps();}
+ @Override public void onLocationChanged(Location l){
+  if(closed||!State.running||!accepted())return;
+  long now=SystemClock.elapsedRealtime(),at=l.getElapsedRealtimeNanos()/1000000,age=now-at;
+  if(l.isFromMockProvider()||age<0||age>2500||!l.hasSpeed()||!l.hasAccuracy()||l.getAccuracy()>25||!l.hasSpeedAccuracy()||l.getSpeedAccuracyMetersPerSecond()>2){sequence++;State.speed=Float.NaN;invalidate("GPS unreliable");return;}
+  if(at<=fixAt)return;
+  fixAt=at;State.speed=l.getSpeed()*3.6f;
+  if(!ready||!dbFresh||roads==null){invalidate("Waiting for offline data");return;}
+  if(!l.hasBearing()||!l.hasBearingAccuracy()||l.getBearingAccuracyDegrees()>25||State.speed<8||l.getAccuracy()>12){sequence++;invalidate("Road match unavailable — GPS heading or accuracy insufficient");return;}
+  if(busy){sequence++;invalidate("Road matcher busy");return;}
+  final long token=++sequence;
+  final RoadMatch.Fix fix=new RoadMatch.Fix(l.getLatitude(),l.getLongitude(),l.getBearing(),l.getAccuracy());
+  busy=true;
+  worker.execute(()->{
+   RoadMatch.Result result=null;boolean fresh=false;
+   try{RoadDb r=roads;if(r!=null){fresh=r.fresh();if(fresh)result=r.match(fix);}}catch(Exception ignored){}
+   final RoadMatch.Result value=result;final boolean liveData=fresh;
+   h.post(()->{busy=false;if(closed||!State.running||token!=sequence)return;dbFresh=liveData;
+    long clock=SystemClock.elapsedRealtime();
+    if(clock-at>2500||!liveData||value==null){invalidate("No confident road/explicit limit match");return;}
+    matchAt=at;handle(value.limit,clock);
+   });
+  });
+ }
+ private boolean valid(int limit){long now=SystemClock.elapsedRealtime();return !closed&&State.running&&!State.muted&&accepted()&&dbFresh&&State.limit==limit&&now-matchAt<=3500&&now-fixAt<=3500;}
+ private String spoken(int value){return value>0?value+" kilometres per hour":(-value)+" miles per hour";}
+ private void handle(int value,long now){
+  if(candidate!=value){candidate=value;count=1;firstMatch=now;State.limit=0;aboveSince=-1;lastWarning=-100000;if(gate!=null)gate.cancel();State.status="Confirming recorded limit";return;}
+  count++;
+  if(count<3||now-firstMatch<1800){State.status="Confirming recorded limit";return;}
+  State.limit=value;State.status="Recorded OSM limit — verify road signs";
+  if(gate==null||State.muted)return;
+  if(announced!=value){announced=value;gate.offer("Recorded speed limit "+spoken(value)+".",1,()->valid(value));}
+  float excess=State.speed-State.kmh(value);
+  if(excess>0){if(aboveSince<0)aboveSince=now;if(now-aboveSince>=3000&&now-lastWarning>=15000){lastWarning=now;gate.offerDynamic(()->"Warning. Above the recorded limit of "+spoken(value)+". Check your speedometer and road signs.",2,()->valid(value)&&State.speed>State.kmh(value),()->Math.max(0,(int)(State.speed-State.kmh(value))));}}
+  else{aboveSince=-1;lastWarning=-100000;}
+ }
+ @Override public void onProviderDisabled(String provider){sequence++;State.speed=Float.NaN;invalidate("GPS provider disabled");}
  @Override public void onDestroy(){
-  h.removeCallbacks(refresh);
-  if(fixed!=null){fixed.close();fixed=null;}State.fixedTarget=-1;
+  closed=true;sequence++;h.removeCallbacks(watchdog);
   if(lm!=null)try{lm.removeUpdates(this);}catch(RuntimeException ignored){}
-  State.running=false;State.muted=false;State.limit=-1;State.clearGps();State.status="Stopped";SpeedWidget.refresh(this);
-  stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();
+  if(gate!=null)gate.close();if(tts!=null){tts.stop();tts.shutdown();}
+  worker.execute(()->{RoadDb r=roads;if(r!=null)r.close();});worker.shutdown();
+  State.running=false;State.muted=false;State.limit=0;State.speed=Float.NaN;State.status="Stopped";stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();
  }
 }
