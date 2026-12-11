@@ -30,12 +30,14 @@ public class MainActivity extends Activity {
  @Override public void onCreate(Bundle b){super.onCreate(b);
  widgetLaunch=WIDGET_START.equals(getIntent()==null?null:getIntent().getAction());
  ScrollView sc=new ScrollView(this);LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);int p=(int)(24*getResources().getDisplayMetrics().density);l.setPadding(p,p,p,p);sc.addView(l);setContentView(sc);
- TextView title=new TextView(this);title.setText("SpeedVoice Car v1.0");title.setTextSize(32);l.addView(title);
- TextView intro=new TextView(this);intro.setText("Experimental • Ireland / km/h\nNative Maps mode reads visible Maps labels or red signs on the stereo. Fixed-speed mode works without Maps on screen, including alongside Android Auto, but does not detect posted limits. If native recognition fails, road-limit alerts stop. GPS and map data may be wrong. Use road signs and your vehicle speedometer. Set up parked. No screenshots saved or transmitted.");l.addView(intro);
+ TextView title=new TextView(this);title.setText("SpeedVoice Car v1.0.1");title.setTextSize(32);l.addView(title);
+ TextView intro=new TextView(this);intro.setText("Experimental • Ireland / km/h\nScreen reader mode reads native Maps labels or red signs on the stereo, including an optional Android Auto receiver app if screenshots are available. Fixed-speed mode works without Maps on screen, including alongside Android Auto, but does not detect posted limits. If native recognition fails, road-limit alerts stop. GPS and map data may be wrong. Use road signs and your vehicle speedometer. Set up parked. No screenshots saved or transmitted.");l.addView(intro);
  status=new TextView(this);status.setTextSize(20);status.setPadding(0,p,0,p);l.addView(status);
  add(l,"Demo mode — test indoors",v->{stopService(new Intent(this,GpsService.class));startActivity(new Intent(this,DemoActivity.class));});
  add(l,"1. Enable Maps reader (Accessibility)",v->requireConsent(()->startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))));
- add(l,"2. Start native Maps monitoring",v->{if(State.running){Toast.makeText(this,"Stop monitoring before changing mode",Toast.LENGTH_SHORT).show();return;}getSharedPreferences("prefs",MODE_PRIVATE).edit().putInt("fixed_target",-1).apply();startMonitor();});
+ add(l,"Choose Android Auto receiver for screen recognition",v->requireConsent(()->chooseProjection()));
+ add(l,"Clear Android Auto receiver",v->{if(State.running){Toast.makeText(this,"Stop monitoring first",Toast.LENGTH_SHORT).show();return;}getSharedPreferences("prefs",MODE_PRIVATE).edit().remove("projection_package").apply();});
+ add(l,"2. Start screen reader monitoring",v->{if(State.running){Toast.makeText(this,"Stop monitoring before changing mode",Toast.LENGTH_SHORT).show();return;}getSharedPreferences("prefs",MODE_PRIVATE).edit().putInt("fixed_target",-1).apply();startMonitor();});
  add(l,"Android Auto companion — fixed GPS speed target",v->chooseTarget());
  TextView carHelp=new TextView(this);carHelp.setText("For projected Android Auto choose a fixed target while parked; road limits can change and this mode does not know them. Audio routing varies by car. For native Maps use the reader mode.");l.addView(carHelp);
  add(l,"3. Open Google Maps",v->{Intent i=getPackageManager().getLaunchIntentForPackage("com.google.android.apps.maps");if(i!=null)startActivity(i);else Toast.makeText(this,"Google Maps not installed",Toast.LENGTH_SHORT).show();});
@@ -98,6 +100,16 @@ public class MainActivity extends Activity {
    h.postDelayed(tone::release,700);
    Toast.makeText(this,"Beep sent to media audio output",Toast.LENGTH_SHORT).show();
   }catch(RuntimeException e){Toast.makeText(this,"Unable to play test beep",Toast.LENGTH_LONG).show();}
+ }
+ private void chooseProjection(){
+ if(State.running){Toast.makeText(this,"Stop monitoring first",Toast.LENGTH_SHORT).show();return;}
+ Intent launcher=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+ java.util.List<android.content.pm.ResolveInfo> available=getPackageManager().queryIntentActivities(launcher,0);
+ java.util.ArrayList<String> packages=new java.util.ArrayList<>(),labels=new java.util.ArrayList<>();
+ for(android.content.pm.ResolveInfo ri:available){String name=ri.activityInfo.packageName;if(name.equals(getPackageName())||packages.contains(name))continue;packages.add(name);labels.add(ri.loadLabel(getPackageManager()).toString()+" ("+name+")");}
+ new AlertDialog.Builder(this).setTitle("Select ONLY your Android Auto receiver app").setItems(labels.toArray(new String[0]),(d,i)->{
+  new AlertDialog.Builder(this).setTitle("Allow local screenshot recognition?").setMessage("Allow OCR of the visible selected receiver while monitoring. This may fail on protected video surfaces. No screenshots saved or uploaded. Select only your Android Auto receiver.").setPositiveButton("Allow",(a,b)->{getSharedPreferences("prefs",MODE_PRIVATE).edit().putString("projection_package",packages.get(i)).apply();Toast.makeText(this,"Receiver selected; start monitoring, then open it while parked",Toast.LENGTH_LONG).show();}).setNegativeButton("Cancel",null).show();
+ }).setNegativeButton("Cancel",null).show();
  }
  private void chooseTarget(){
  if(State.running){Toast.makeText(this,"Stop monitoring before changing mode",Toast.LENGTH_SHORT).show();return;}

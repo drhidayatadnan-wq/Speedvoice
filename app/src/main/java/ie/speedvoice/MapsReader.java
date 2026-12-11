@@ -61,11 +61,12 @@ public class MapsReader extends AccessibilityService {
  }
  private void invalidate(){warned=false;belowSince=-1;confirmed=candidate=-1;count=0;lastObservation=-1;State.limit=-1;overSince=-1;lastWarn=-100000;}
  private void clearVisual(){visualAt=0;visualValue=-1;visualWindow=-1;generation++;busy=false;}
- private int activeMapsWindow(){AccessibilityNodeInfo root=getRootInActiveWindow();if(root==null)return -1;try{return root.getPackageName()!=null&&"com.google.android.apps.maps".contentEquals(root.getPackageName())?root.getWindowId():-1;}finally{root.recycle();}}
+ private boolean readablePackage(CharSequence name){if(name==null)return false;if("com.google.android.apps.maps".contentEquals(name))return true;String selected=getSharedPreferences("prefs",MODE_PRIVATE).getString("projection_package","");return !selected.isEmpty()&&selected.contentEquals(name);}
+ private int activeMapsWindow(){AccessibilityNodeInfo root=getRootInActiveWindow();if(root==null)return -1;try{return readablePackage(root.getPackageName())?root.getWindowId():-1;}finally{root.recycle();}}
  private int readLimit(){
  AccessibilityNodeInfo root=getRootInActiveWindow();if(root==null){State.readerDiagnostic="No active window";clearVisual();return -1;}int window;
- try{if(root.getPackageName()==null||!"com.google.android.apps.maps".contentEquals(root.getPackageName())){State.readerDiagnostic="Google Maps not visible";clearVisual();return -1;}
- window=root.getWindowId();Set<Integer> found=new HashSet<>();walk(root,found,new int[]{0});
+ try{if(!readablePackage(root.getPackageName())){State.readerDiagnostic="Maps or selected projection receiver not visible";clearVisual();return -1;}
+ window=root.getWindowId();Set<Integer> found=new HashSet<>();if("com.google.android.apps.maps".contentEquals(root.getPackageName()))walk(root,found,new int[]{0});
  if(found.size()==1){State.readerDiagnostic="Accessibility label";clearVisual();observation=SystemClock.elapsedRealtime();return found.iterator().next();}
  if(found.size()>1){State.readerDiagnostic="Conflicting speed-limit labels";clearVisual();return -1;}
  }finally{root.recycle();}
@@ -103,12 +104,12 @@ public class MapsReader extends AccessibilityService {
  if(!sessionAnnounced&&ready&&gate!=null&&activeMapsWindow()>=0&&!State.muted){
   // A single acknowledgement verifies that the enabled reader and voice path are active,
   // even if the Maps speed limit itself is not readable.
-  gate.offer("SpeedVoice monitoring active. Announcements require a readable speed limit in Google Maps.",0,
+  gate.offer("SpeedVoice monitoring active. Announcements require a readable speed-limit sign.",0,
    ()->alive&&State.running&&Consent.accepted(MapsReader.this)&&!State.muted&&activeMapsWindow()>=0);
   sessionAnnounced=true;
  }
  long now=SystemClock.elapsedRealtime();int value=readLimit();
- if(value<0){invalidate();State.status="No readable speed limit — use visible native Maps navigation";if(missingSince<0)missingSince=now;if(everHadLimit&&!lostSpoken&&now-missingSince>=3000){speak("Speed limit unavailable. Check road signs.");lostSpoken=true;}return;}
+ if(value<0){invalidate();State.status="No readable speed limit — use visible Maps or selected projection receiver";if(missingSince<0)missingSince=now;if(everHadLimit&&!lostSpoken&&now-missingSince>=3000){speak("Speed limit unavailable. Check road signs.");lostSpoken=true;}return;}
  missingSince=-1;lostSpoken=false;
  if(value!=candidate){warned=false;belowSince=-1;candidate=value;count=1;lastObservation=observation;confirmed=-1;State.limit=-1;overSince=-1;State.status="Confirming speed limit";return;}
  if(lastObservation!=observation){count++;lastObservation=observation;}

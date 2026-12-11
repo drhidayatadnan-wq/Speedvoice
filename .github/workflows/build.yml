@@ -29,14 +29,18 @@ jobs:
           if-no-files-found: error
 
       - name: Publish experimental debug APK as prerelease
-        if: ${{ github.ref == 'refs/heads/v1.0-car' || github.ref == 'refs/heads/v0.8.2-speech-diagnostics' || github.ref == 'refs/heads/v0.9-widget-voice' || github.ref == 'refs/heads/v0.9.1-beep-navigation-priority' }}
+        if: ${{ github.ref == 'refs/heads/v1.0.1-car-projection' || github.ref == 'refs/heads/v1.0-car' || github.ref == 'refs/heads/v0.8.2-speech-diagnostics' || github.ref == 'refs/heads/v0.9-widget-voice' || github.ref == 'refs/heads/v0.9.1-beep-navigation-priority' }}
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         shell: bash
         run: |
           set -euo pipefail
-          if [[ "${GITHUB_REF}" == "refs/heads/v1.0-car" ]]; then
+          if [[ "${GITHUB_REF}" == "refs/heads/v1.0.1-car-projection" ]]; then
+            TAG="v1.0.1-car-projection"
+            APK="SpeedVoice-Car-v1.0.1-debug.apk"
+            TITLE="SpeedVoice Car v1.0.1 — experimental Android Auto receiver recognition"
+          elif [[ "${GITHUB_REF}" == "refs/heads/v1.0-car" ]]; then
             TAG="v1.0-car"
             APK="SpeedVoice-Car-v1.0-debug.apk"
             TITLE="SpeedVoice Car v1.0 — experimental Android 11+ companion"
