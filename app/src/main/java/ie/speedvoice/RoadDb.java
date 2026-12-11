@@ -11,7 +11,7 @@ final class RoadDb implements AutoCloseable {
  private static final double CELL=.002;
  RoadDb(Context c) throws Exception {
   // Always install the data bundled with this APK version. Copy off the UI thread.
-  File dest=new File(c.getFilesDir(),"roads-v1.db"),tmp=new File(c.getFilesDir(),"roads-v1.tmp");
+  File dest=new File(c.getFilesDir(),"roads-v2.db"),tmp=new File(c.getFilesDir(),"roads-v2.tmp");
   String stamp;
   try(InputStream in=c.getAssets().open("roads-build.txt")){ByteArrayOutputStream data=new ByteArrayOutputStream();byte[] b=new byte[128];int n;while((n=in.read(b))!=-1)data.write(b,0,n);stamp=new String(data.toByteArray(),java.nio.charset.StandardCharsets.UTF_8).trim();}
   File marker=new File(c.getFilesDir(),"roads-build.txt");
@@ -25,7 +25,7 @@ final class RoadDb implements AutoCloseable {
   }
   db=SQLiteDatabase.openDatabase(dest.getPath(),null,SQLiteDatabase.OPEN_READONLY|SQLiteDatabase.NO_LOCALIZED_COLLATORS);
   try{
-   if(!"1".equals(meta("schema")))throw new IOException("Unsupported data schema");
+   if(!"2".equals(meta("schema")))throw new IOException("Unsupported data schema");
    sourceDate=meta("source_timestamp");builtDate=meta("built_utc");
    if(Integer.parseInt(meta("known_segments"))<1000)throw new IOException("Incomplete offline database");
   }catch(Exception e){close();throw e;}
@@ -41,10 +41,17 @@ final class RoadDb implements AutoCloseable {
   String[] keys=new String[9];int i=0;
   for(int r=row-1;r<=row+1;r++)for(int c=col-1;c<=col+1;c++)keys[i++]=Long.toString(r*1000000L+c);
   ArrayList<RoadMatch.Segment> segments=new ArrayList<>();
-  try(Cursor cur=db.rawQuery("SELECT DISTINCT s.id,s.way,s.lat1,s.lon1,s.lat2,s.lon2,s.f,s.b,s.d FROM cells c JOIN segments s ON s.id=c.seg WHERE c.cell IN (?,?,?,?,?,?,?,?,?)",keys)){
+  try(Cursor cur=db.rawQuery("SELECT payload FROM tiles WHERE cell IN (?,?,?,?,?,?,?,?,?)",keys)){
    while(cur.moveToNext()){
-    if(segments.size()>=20000)return null;
-    segments.add(new RoadMatch.Segment(cur.getLong(1),cur.getInt(2)/1e6,cur.getInt(3)/1e6,cur.getInt(4)/1e6,cur.getInt(5)/1e6,cur.getInt(6),cur.getInt(7),cur.getInt(8)));
+    byte[] compressed=cur.getBlob(0);
+    try(DataInputStream in=new DataInputStream(new java.util.zip.InflaterInputStream(new ByteArrayInputStream(compressed)))){
+     while(true){
+      long way;
+      try{way=in.readLong();}catch(EOFException end){break;}
+      if(segments.size()>=30000)return null;
+      segments.add(new RoadMatch.Segment(way,in.readInt()/1e6,in.readInt()/1e6,in.readInt()/1e6,in.readInt()/1e6,in.readShort(),in.readShort(),in.readByte()));
+     }
+    }catch(IOException invalid){return null;}
    }
   }
   return RoadMatch.match(fix,segments);

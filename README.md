@@ -7,3 +7,5 @@ Uses explicit mapped nonconditional speed-limit values only (km/h or mph). Rejec
 Privacy: precise GPS and speed are processed locally during monitoring. No app internet permission, accessibility, screenshots or GPS history. Speech uses the device's chosen TTS provider.
 
 Source and data licence: [DATA_LICENSE.md](DATA_LICENSE.md). The GitHub workflow builds the DB using the public Geofabrik extract, runs road matching tests, then builds and publishes the APK and the derived DB.
+
+The offline data uses independently compressed spatial tiles, limited to nine adjacent grid cells on each lookup.

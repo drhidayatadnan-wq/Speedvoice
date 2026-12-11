@@ -1,6 +1,6 @@
 """Build the offline road database from the PUBLIC Geofabrik OSM extract.
 Database: © OpenStreetMap contributors, ODbL 1.0. No user/changeset metadata."""
-import argparse, datetime, math, os, re, sqlite3
+import argparse, datetime, math, os, re, sqlite3, struct, zlib, itertools
 import osmium
 CELL=.002
 SCALE=1000000
@@ -20,7 +20,9 @@ def main():
     p=argparse.ArgumentParser();p.add_argument("input");p.add_argument("output");a=p.parse_args()
     os.makedirs(os.path.dirname(os.path.abspath(a.output)),exist_ok=True)
     if os.path.exists(a.output): os.remove(a.output)
-    db=sqlite3.connect(a.output)
+    stage=a.output+'.stage'
+    if os.path.exists(stage): os.remove(stage)
+    db=sqlite3.connect(stage)
     db.executescript("""PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF; PRAGMA temp_store=MEMORY;
     CREATE TABLE meta (k TEXT PRIMARY KEY,v TEXT NOT NULL);
     CREATE TABLE segments (id INTEGER PRIMARY KEY, way INTEGER NOT NULL, lat1 INTEGER, lon1 INTEGER, lat2 INTEGER, lon2 INTEGER, f INTEGER, b INTEGER, d INTEGER);
@@ -31,7 +33,7 @@ def main():
         reader=osmium.io.Reader(a.input);timestamp=reader.header().get("osmosis_replication_timestamp");reader.close()
     except Exception: pass
     extracted=datetime.datetime.now(datetime.timezone.utc).isoformat()
-    db.executemany("INSERT INTO meta VALUES (?,?)",[("schema","1"),("attribution","© OpenStreetMap contributors"),("license","https://www.openstreetmap.org/copyright ; ODbL 1.0"),("extract_url","https://download.geofabrik.de/europe/ireland-and-northern-ireland.html"),("source_timestamp",str(timestamp or "")),("built_utc",extracted)])
+    db.executemany("INSERT INTO meta VALUES (?,?)",[("schema","2"),("attribution","© OpenStreetMap contributors"),("license","https://www.openstreetmap.org/copyright ; ODbL 1.0"),("extract_url","https://download.geofabrik.de/europe/ireland-and-northern-ireland.html"),("source_timestamp",str(timestamp or "")),("built_utc",extracted)])
     class Roads(osmium.SimpleHandler):
         def __init__(self):
             super().__init__();self.segs=[];self.grid=[];self.count=0;self.known=0
@@ -72,6 +74,22 @@ def main():
     db.executemany("INSERT INTO meta VALUES (?,?)",[("segments",str(h.count)),("known_segments",str(h.known))])
     db.commit()
     assert db.execute("PRAGMA quick_check").fetchone()[0]=="ok"
-    print(f"Segments {h.count:,}, explicit limit {h.known:,}, file {os.path.getsize(a.output):,} bytes")
-    db.close()
+    # Compact, independently deflated spatial tiles; no giant raw asset or RTree required.
+    out=sqlite3.connect(a.output)
+    out.executescript("PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF; CREATE TABLE meta (k TEXT PRIMARY KEY,v TEXT NOT NULL); CREATE TABLE tiles (cell INTEGER PRIMARY KEY, payload BLOB NOT NULL);")
+    out.executemany("INSERT INTO meta VALUES (?,?)",db.execute("SELECT k,v FROM meta"))
+    query=db.execute("SELECT c.cell,s.way,s.lat1,s.lon1,s.lat2,s.lon2,s.f,s.b,s.d FROM cells c JOIN segments s ON s.id=c.seg ORDER BY c.cell")
+    batch=[];tilecount=0
+    for key,rows in itertools.groupby(query,key=lambda row:row[0]):
+        payload=bytearray()
+        for row in rows: payload.extend(struct.pack(">qiiiihhb",*row[1:]))
+        batch.append((key,zlib.compress(payload,6)));tilecount+=1
+        if len(batch)>=2000:
+            out.executemany("INSERT INTO tiles VALUES (?,?)",batch);batch.clear()
+    out.executemany("INSERT INTO tiles VALUES (?,?)",batch)
+    out.execute("INSERT INTO meta VALUES (?,?)",("tiles",str(tilecount)))
+    out.commit()
+    assert out.execute("PRAGMA quick_check").fetchone()[0]=="ok"
+    print(f"Segments {h.count:,}, explicit limit {h.known:,}, tiles {tilecount:,}, compact file {os.path.getsize(a.output):,} bytes")
+    out.close();db.close();os.remove(stage)
 if __name__=="__main__":main()
