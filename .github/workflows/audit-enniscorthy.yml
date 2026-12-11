@@ -1,0 +1,15 @@
+name: Audit released offline speed limits
+on:
+  push:
+    branches: [audit-enniscorthy-gps]
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          curl -L --fail --retry 2 -o /tmp/roads.db.gz 'https://github.com/drhidayatadnan-wq/Speedvoice/releases/download/gps-v1.0/roads-ireland-odbl.db.gz'
+          gzip -dc /tmp/roads.db.gz > /tmp/roads.db
+          python3 tools/audit_enniscorthy.py
