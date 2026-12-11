@@ -50,7 +50,7 @@ public class MapsReader extends AccessibilityService {
   float current=State.freshSpeed();
   return Float.isNaN(current)?null:"Warning. Your speed is "+Math.round(current)+" kilometres per hour. Speed limit "+limit+". Please slow down.";
  },warning?2:unavailable?3:1,()->{
-  if(!alive||!State.running||!Consent.accepted(MapsReader.this)||State.muted||activeMapsWindow()<0)return false;
+  if(!alive||!State.running||State.fixedTarget>0||!Consent.accepted(MapsReader.this)||State.muted||activeMapsWindow()<0)return false;
   if(unavailable)return confirmed<0&&everHadLimit;
   if(confirmed!=limit||limit<=0||State.limit!=limit)return false;
   if(recovery){float v=State.freshSpeed();return !Float.isNaN(v)&&v<=limit;}
@@ -75,22 +75,22 @@ public class MapsReader extends AccessibilityService {
  }
  private void capture(int window){
  busy=true;final int token=generation;final long started=SystemClock.elapsedRealtime();captureStarted=started;
- try{takeScreenshotOfWindow(window,getMainExecutor(),new TakeScreenshotCallback(){
+ try{TakeScreenshotCallback callback=new TakeScreenshotCallback(){
  @Override public void onSuccess(ScreenshotResult shot){Bitmap copy=null;HardwareBuffer buffer=shot.getHardwareBuffer();
- try{if(alive&&State.running&&Consent.accepted(MapsReader.this)&&token==generation&&activeMapsWindow()==window){Bitmap hw=Bitmap.wrapHardwareBuffer(buffer,shot.getColorSpace());if(hw!=null){try{copy=hw.copy(Bitmap.Config.ARGB_8888,false);}finally{hw.recycle();}}}}catch(RuntimeException ignored){}finally{buffer.close();}
+ try{if(alive&&State.running&&State.fixedTarget<=0&&Consent.accepted(MapsReader.this)&&token==generation&&activeMapsWindow()==window){Bitmap hw=Bitmap.wrapHardwareBuffer(buffer,shot.getColorSpace());if(hw!=null){try{copy=hw.copy(Bitmap.Config.ARGB_8888,false);}finally{hw.recycle();}}}}catch(RuntimeException ignored){}finally{buffer.close();}
  if(copy==null){if(token==generation){busy=false;visualAt=0;visualValue=-1;captureIssue="Screenshot unavailable or Maps obscured";}return;}
  visual.scan(copy,value->{
   // Discard a delayed callback if a newer window/capture has superseded it.
   if(token!=generation)return;
   busy=false;
-  if(alive&&State.running&&Consent.accepted(MapsReader.this)&&activeMapsWindow()==window&&SystemClock.elapsedRealtime()-started<=1800){
+  if(alive&&State.running&&State.fixedTarget<=0&&Consent.accepted(MapsReader.this)&&activeMapsWindow()==window&&SystemClock.elapsedRealtime()-started<=1800){
    visualValue=value;visualAt=started;
    captureIssue=value>0?"":"OCR found no qualifying speed-limit sign";
   }else{visualAt=0;visualValue=-1;captureIssue="Maps changed or OCR response expired";}
  });
  }
  @Override public void onFailure(int errorCode){if(token==generation){busy=false;visualAt=0;visualValue=-1;captureIssue="Screenshot failure (code "+errorCode+")";}}
- });}catch(RuntimeException e){if(token==generation){busy=false;visualAt=0;visualValue=-1;captureIssue="Screenshot request unavailable";}}
+ };if(Build.VERSION.SDK_INT>=34)takeScreenshotOfWindow(window,getMainExecutor(),callback);else takeScreenshot(android.view.Display.DEFAULT_DISPLAY,getMainExecutor(),callback);}catch(RuntimeException e){if(token==generation){busy=false;visualAt=0;visualValue=-1;captureIssue="Screenshot request unavailable";}}
  }
  private void walk(AccessibilityNodeInfo n,Set<Integer> found,int[] seen){
  if(++seen[0]>600)return;if(n.isVisibleToUser()){read(n.getText(),found);read(n.getContentDescription(),found);}
@@ -99,7 +99,7 @@ public class MapsReader extends AccessibilityService {
  private void read(CharSequence text,Set<Integer> found){if(text!=null){int x=LimitParser.parse(text.toString());if(x>0)found.add(x);}}
  private void tick(){
  if(busy&&SystemClock.elapsedRealtime()-captureStarted>5000){clearVisual();captureIssue="OCR timed out; retrying";}
- if(!State.running||!Consent.accepted(MapsReader.this)){sessionAnnounced=false;State.readerDiagnostic="Inactive";if(gate!=null)gate.cancel();clearVisual();invalidate();everHadLimit=lostSpoken=false;missingSince=-1;return;}
+ if(!State.running||State.fixedTarget>0||!Consent.accepted(MapsReader.this)){sessionAnnounced=false;State.readerDiagnostic=State.fixedTarget>0?"GPS fixed target — screen reader not used":"Inactive";if(gate!=null)gate.cancel();clearVisual();if(State.fixedTarget<=0)invalidate();else {confirmed=candidate=-1;count=0;}everHadLimit=lostSpoken=false;missingSince=-1;return;}
  if(!sessionAnnounced&&ready&&gate!=null&&activeMapsWindow()>=0&&!State.muted){
   // A single acknowledgement verifies that the enabled reader and voice path are active,
   // even if the Maps speed limit itself is not readable.
@@ -108,7 +108,7 @@ public class MapsReader extends AccessibilityService {
   sessionAnnounced=true;
  }
  long now=SystemClock.elapsedRealtime();int value=readLimit();
- if(value<0){invalidate();State.status="No readable speed limit — use visible portrait Maps navigation";if(missingSince<0)missingSince=now;if(everHadLimit&&!lostSpoken&&now-missingSince>=3000){speak("Speed limit unavailable. Check road signs.");lostSpoken=true;}return;}
+ if(value<0){invalidate();State.status="No readable speed limit — use visible native Maps navigation";if(missingSince<0)missingSince=now;if(everHadLimit&&!lostSpoken&&now-missingSince>=3000){speak("Speed limit unavailable. Check road signs.");lostSpoken=true;}return;}
  missingSince=-1;lostSpoken=false;
  if(value!=candidate){warned=false;belowSince=-1;candidate=value;count=1;lastObservation=observation;confirmed=-1;State.limit=-1;overSince=-1;State.status="Confirming speed limit";return;}
  if(lastObservation!=observation){count++;lastObservation=observation;}

@@ -2,6 +2,7 @@ package ie.speedvoice;
 import android.os.SystemClock;
 final class State {
  static volatile boolean running=false;
+ static volatile int fixedTarget=-1;
  static volatile boolean muted=false;
  static volatile String readerDiagnostic="Inactive";
  static volatile String voiceDiagnostic="Voice service not started";

@@ -22,7 +22,7 @@ final class VisualReader {
  if(b==null||!s.matches("[0-9]{2,3}"))continue;
  int v=Integer.parseInt(s);if(v<10||v>130||v%5!=0)continue;
  int w=bmp.getWidth(),h=bmp.getHeight();
- if(w>=h||b.centerY()<h*.40||b.centerY()>h*.93||(b.centerX()>w*.30&&b.centerX()<w*.70))continue;
+ if(b.centerY()<h*.20||b.centerY()>h*.93||(b.centerX()>w*.32&&b.centerX()<w*.68))continue;
  if(SignGeometry.ring(bmp::getPixel,w,h,b.left,b.top,b.right,b.bottom)){found.add(v);matches++;}
  }if(found.size()==1&&matches==1)limit=found.iterator().next();
  }}catch(RuntimeException ignored){}finally{bmp.recycle();result.accept(limit);}

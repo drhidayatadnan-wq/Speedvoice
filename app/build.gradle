@@ -3,11 +3,11 @@ android {
  namespace 'ie.speedvoice'
  compileSdk 35
  defaultConfig {
- applicationId 'ie.speedvoice'
- minSdk 34
+ applicationId 'ie.speedvoice.car'
+ minSdk 30
  targetSdk 35
- versionCode 15
- versionName '0.9.1-beep-navigation-priority'
+ versionCode 16
+ versionName '1.0-car-experimental'
  }
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
 }

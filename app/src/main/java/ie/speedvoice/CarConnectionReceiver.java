@@ -8,10 +8,10 @@ import android.content.pm.PackageManager;
 public class CarConnectionReceiver extends BroadcastReceiver {
  @Override public void onReceive(Context c,Intent i){
   if(!BluetoothDevice.ACTION_ACL_CONNECTED.equals(i.getAction()))return;
-  if(c.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)!=PackageManager.PERMISSION_GRANTED||
-     c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED||!Consent.accepted(c)||State.running)return;
+  if((android.os.Build.VERSION.SDK_INT>=31&&c.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)!=PackageManager.PERMISSION_GRANTED)||
+     (android.os.Build.VERSION.SDK_INT>=33&&c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)||!Consent.accepted(c)||State.running)return;
   try{
-   BluetoothDevice device=i.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE,BluetoothDevice.class);
+   BluetoothDevice device=android.os.Build.VERSION.SDK_INT>=33?i.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE,BluetoothDevice.class):i.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
    String chosen=c.getSharedPreferences("prefs",Context.MODE_PRIVATE).getString("car_address","");
    if(device==null||chosen.isEmpty()||!chosen.equals(device.getAddress()))return;
    NotificationManager nm=c.getSystemService(NotificationManager.class);

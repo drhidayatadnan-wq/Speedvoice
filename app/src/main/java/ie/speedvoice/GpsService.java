@@ -15,9 +15,10 @@ public class GpsService extends Service implements LocationListener {
  private LocationManager lm;
  private NotificationManager nm;
  private Bitmap logo;
+ private FixedSpeedAlerts fixed;
  private String lastDisplay="";
  private final Handler h=new Handler(Looper.getMainLooper());
- private final Runnable refresh=new Runnable(){public void run(){if(!State.running)return;updateNotification(false);h.postDelayed(this,1000);}};
+ private final Runnable refresh=new Runnable(){public void run(){if(!State.running)return;if(fixed!=null)fixed.tick();updateNotification(false);h.postDelayed(this,1000);}};
  @Override public IBinder onBind(Intent i){return null;}
  private PendingIntent action(String name,int code){
   return PendingIntent.getService(this,code,new Intent(this,GpsService.class).setAction(name),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
@@ -32,15 +33,15 @@ public class GpsService extends Service implements LocationListener {
   if(!State.running)return "SpeedVoice • Starting";
   if(Float.isNaN(speed)||limit<=0)return "SpeedVoice • Data unavailable";
   int tolerance=getSharedPreferences("prefs",MODE_PRIVATE).getInt("tolerance",0);
-  return speed>limit+tolerance?"SpeedVoice • OVERSPEED":"SpeedVoice • Monitoring";
+  return State.fixedTarget>0?(speed>limit?"SpeedVoice • Above fixed target":"SpeedVoice • Fixed target mode"):(speed>limit+tolerance?"SpeedVoice • OVERSPEED":"SpeedVoice • Monitoring");
  }
  private String details(float speed,int limit){
-  return "GPS: "+(Float.isNaN(speed)?"unavailable":Math.round(speed)+" km/h")+"  |  Limit: "+(limit<=0?"unavailable":limit+" km/h");
+  return "GPS: "+(Float.isNaN(speed)?"unavailable":Math.round(speed)+" km/h")+"  |  "+(State.fixedTarget>0?"Fixed target: ":"Limit: ")+(limit<=0?"unavailable":limit+" km/h");
  }
  private Notification notification(float speed,int limit){
-  boolean over=State.running&&!Float.isNaN(speed)&&limit>0&&speed>limit+getSharedPreferences("prefs",MODE_PRIVATE).getInt("tolerance",0);
+  boolean over=State.running&&!Float.isNaN(speed)&&limit>0&&speed>limit+(State.fixedTarget>0?0:getSharedPreferences("prefs",MODE_PRIVATE).getInt("tolerance",0));
   String line=details(speed,limit);
-  String info=(State.muted?"Alerts muted. ":"Alerts enabled. ")+(limit<=0?"Keep Google Maps visible. ":"")+ (Float.isNaN(speed)?"Waiting for reliable GPS. ":"")+"Check road signs and vehicle speedometer.";
+  String info=(State.muted?"Alerts muted. ":"Alerts enabled. ")+(State.fixedTarget>0?"User-selected target, not a road limit. ":limit<=0?"Keep Google Maps visible. ":"")+ (Float.isNaN(speed)?"Waiting for reliable GPS. ":"")+"Check road signs and vehicle speedometer.";
   PendingIntent open=PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
   return new Notification.Builder(this,CHANNEL)
    .setSmallIcon(R.drawable.ic_stat_speedvoice).setLargeIcon(logo)
@@ -55,7 +56,7 @@ public class GpsService extends Service implements LocationListener {
  }
  private void updateNotification(boolean force){
   if(nm==null||!State.running)return;
-  float speed=State.freshSpeed();int limit=State.limit;
+  float speed=State.freshSpeed();int limit=State.fixedTarget>0?State.fixedTarget:State.limit;
   String key=title(speed,limit)+details(speed,limit)+State.muted;
   if(!force&&key.equals(lastDisplay))return;
   try{nm.notify(NOTIFICATION_ID,notification(speed,limit));lastDisplay=key;SpeedWidget.refresh(this);}catch(RuntimeException ignored){}
@@ -64,7 +65,7 @@ public class GpsService extends Service implements LocationListener {
   String cmd=i==null?null:i.getAction();
   if("STOP".equals(cmd)){stopSelf();return START_NOT_STICKY;}
   if("TOGGLE_MUTE".equals(cmd)){
-   if(State.running){State.muted=!State.muted;updateNotification(true);}else stopSelf();
+   if(State.running){State.muted=!State.muted;if(fixed!=null&&State.muted)fixed.cancel();updateNotification(true);}else stopSelf();
    return START_NOT_STICKY;
   }
   if(!Consent.accepted(this)){stopSelf();return START_NOT_STICKY;}
@@ -72,11 +73,11 @@ public class GpsService extends Service implements LocationListener {
   if(checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED){stopSelf();return START_NOT_STICKY;}
   nm=getSystemService(NotificationManager.class);
   nm.createNotificationChannel(new NotificationChannel(CHANNEL,"SpeedVoice monitoring",NotificationManager.IMPORTANCE_LOW));
-  logo=makeLogo();State.muted=false;State.limit=-1;State.clearGps();
+  logo=makeLogo();State.muted=false;State.limit=-1;State.fixedTarget=getSharedPreferences("prefs",MODE_PRIVATE).getInt("fixed_target",-1);State.clearGps();
   try{
-   startForeground(NOTIFICATION_ID,notification(Float.NaN,-1),ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
+   startForeground(NOTIFICATION_ID,notification(Float.NaN,State.fixedTarget),ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
    lm=getSystemService(LocationManager.class);lm.removeUpdates(this);
-   State.running=true;State.status="Waiting for Google Maps and GPS";SpeedWidget.refresh(this);
+   State.running=true;State.status=State.fixedTarget>0?"Fixed GPS target — not a road limit":"Waiting for Google Maps and GPS";if(State.fixedTarget>0)fixed=new FixedSpeedAlerts(this,h);SpeedWidget.refresh(this);
    lm.requestLocationUpdates(LocationManager.GPS_PROVIDER,1000,0,this,Looper.getMainLooper());
    h.removeCallbacks(refresh);h.post(refresh);
   }catch(Exception e){State.status="GPS unavailable: check permission and location";SpeedWidget.refresh(this);stopSelf();}
@@ -90,6 +91,7 @@ public class GpsService extends Service implements LocationListener {
  @Override public void onProviderDisabled(String provider){State.clearGps();}
  @Override public void onDestroy(){
   h.removeCallbacks(refresh);
+  if(fixed!=null){fixed.close();fixed=null;}State.fixedTarget=-1;
   if(lm!=null)try{lm.removeUpdates(this);}catch(RuntimeException ignored){}
   State.running=false;State.muted=false;State.limit=-1;State.clearGps();State.status="Stopped";SpeedWidget.refresh(this);
   stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();

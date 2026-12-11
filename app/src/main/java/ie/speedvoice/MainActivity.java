@@ -26,24 +26,26 @@ public class MainActivity extends Activity {
  private final Handler h=new Handler(Looper.getMainLooper());
  private TextToSpeech testVoice;
  private int voiceTestGeneration=0;
- private final Runnable refresh=new Runnable(){public void run(){float s=State.freshSpeed();status.setText(State.status+"\nSpeed: "+(Float.isNaN(s)?"Unavailable":Math.round(s)+" km/h")+"\nLimit: "+(State.limit<0?"Unavailable":State.limit+" km/h")+"\nReader: "+State.readerDiagnostic+"\nVoice: "+State.voiceDiagnostic);h.postDelayed(this,1000);}};
+ private final Runnable refresh=new Runnable(){public void run(){float s=State.freshSpeed();status.setText(State.status+"\nSpeed: "+(Float.isNaN(s)?"Unavailable":Math.round(s)+" km/h")+"\n"+(State.fixedTarget>0?"Fixed target: ":"Limit: ")+(State.fixedTarget>0?State.fixedTarget+" km/h":State.limit<0?"Unavailable":State.limit+" km/h")+"\nReader: "+State.readerDiagnostic+"\nVoice: "+State.voiceDiagnostic);h.postDelayed(this,1000);}};
  @Override public void onCreate(Bundle b){super.onCreate(b);
  widgetLaunch=WIDGET_START.equals(getIntent()==null?null:getIntent().getAction());
  ScrollView sc=new ScrollView(this);LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);int p=(int)(24*getResources().getDisplayMetrics().density);l.setPadding(p,p,p,p);sc.addView(l);setContentView(sc);
- TextView title=new TextView(this);title.setText("SpeedVoice v0.9.1");title.setTextSize(32);l.addView(title);
- TextView intro=new TextView(this);intro.setText("Experimental • Ireland / km/h\nReads visible Google Maps labels or attempts local recognition of red circular signs. If recognition fails, alerts stop. GPS and map data may be wrong. Use road signs and your vehicle speedometer. Set up parked. No screenshots saved or transmitted.");l.addView(intro);
+ TextView title=new TextView(this);title.setText("SpeedVoice Car v1.0");title.setTextSize(32);l.addView(title);
+ TextView intro=new TextView(this);intro.setText("Experimental • Ireland / km/h\nNative Maps mode reads visible Maps labels or red signs on the stereo. Fixed-speed mode works without Maps on screen, including alongside Android Auto, but does not detect posted limits. If native recognition fails, road-limit alerts stop. GPS and map data may be wrong. Use road signs and your vehicle speedometer. Set up parked. No screenshots saved or transmitted.");l.addView(intro);
  status=new TextView(this);status.setTextSize(20);status.setPadding(0,p,0,p);l.addView(status);
  add(l,"Demo mode — test indoors",v->{stopService(new Intent(this,GpsService.class));startActivity(new Intent(this,DemoActivity.class));});
  add(l,"1. Enable Maps reader (Accessibility)",v->requireConsent(()->startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))));
- add(l,"2. Start monitoring (allow precise GPS)",v->startMonitor());
+ add(l,"2. Start native Maps monitoring",v->{if(State.running){Toast.makeText(this,"Stop monitoring before changing mode",Toast.LENGTH_SHORT).show();return;}getSharedPreferences("prefs",MODE_PRIVATE).edit().putInt("fixed_target",-1).apply();startMonitor();});
+ add(l,"Android Auto companion — fixed GPS speed target",v->chooseTarget());
+ TextView carHelp=new TextView(this);carHelp.setText("For projected Android Auto choose a fixed target while parked; road limits can change and this mode does not know them. Audio routing varies by car. For native Maps use the reader mode.");l.addView(carHelp);
  add(l,"3. Open Google Maps",v->{Intent i=getPackageManager().getLaunchIntentForPackage("com.google.android.apps.maps");if(i!=null)startActivity(i);else Toast.makeText(this,"Google Maps not installed",Toast.LENGTH_SHORT).show();});
  add(l,"Stop monitoring",v->stopService(new Intent(this,GpsService.class)));
  add(l,"Safety and privacy notice",v->showDisclosure(null));
- add(l,"Read privacy notice on GitHub",v->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/drhidayatadnan-wq/Speedvoice/blob/main/PRIVACY.md")));}catch(RuntimeException e){Toast.makeText(this,"No browser available",Toast.LENGTH_LONG).show();}});
+ add(l,"Read existing project privacy notice",v->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/drhidayatadnan-wq/Speedvoice/blob/main/PRIVACY.md")));}catch(RuntimeException e){Toast.makeText(this,"No browser available",Toast.LENGTH_LONG).show();}});
  add(l,"Withdraw acknowledgement / stop monitoring",v->{Consent.revoke(this);getSharedPreferences("prefs",MODE_PRIVATE).edit().remove("car_address").apply();getSystemService(android.app.NotificationManager.class).cancel(81);stopService(new Intent(this,GpsService.class));State.running=false;State.limit=-1;State.clearGps();Toast.makeText(this,"Monitoring stopped. Disable accessibility access in Android Settings if no longer needed.",Toast.LENGTH_LONG).show();});
  add(l,"Test voice (no Maps/GPS needed)",v->testVoiceNow());
  add(l,"Test beep (media volume)",v->testBeep());
- TextView audioHelp=new TextView(this);audioHelp.setText("Home screen widget: long-press the home screen, tap Widgets, find SpeedVoice, and add it. After initial permissions are set, tap Start to launch monitoring and Google Maps. Stop works directly from the widget.\\n\\nVoice and alerts use the navigation/media volume channel. A short beep precedes normal speech, and Google Maps voice gets priority. Test with media volume raised while safely parked. If the test speaks but live monitoring stays silent, check Reader and Voice diagnostic lines above.");l.addView(audioHelp);
+ TextView audioHelp=new TextView(this);audioHelp.setText("Home screen widget: long-press the home screen, tap Widgets, find SpeedVoice Car, and add it. After initial permissions are set, tap Start to launch monitoring and Google Maps. Stop works directly from the widget.\\n\\nVoice and alerts use Android navigation audio routing; actual car routing is device dependent. A short beep precedes normal speech, and Google Maps voice gets priority. Test with media volume raised while safely parked. If the test speaks but live monitoring stays silent, check Reader and Voice diagnostic lines above.");l.addView(audioHelp);
  TextView t=new TextView(this);t.setText("Warning threshold (not permission to exceed the limit)");l.addView(t);
  RadioGroup g=new RadioGroup(this);for(int n:new int[]{0,3,5}){RadioButton r=new RadioButton(this);r.setId(100+n);r.setText("+"+n+" km/h");g.addView(r);}
  g.check(100+getSharedPreferences("prefs",MODE_PRIVATE).getInt("tolerance",0));g.setOnCheckedChangeListener((group,id)->getSharedPreferences("prefs",MODE_PRIVATE).edit().putInt("tolerance",id-100).apply());l.addView(g);
@@ -62,7 +64,7 @@ public class MainActivity extends Activity {
  TextView vol=new TextView(this);vol.setText("Alert volume: "+prefs.getInt("alert_volume",100)+"% of system volume");l.addView(vol);
  SeekBar volume=new SeekBar(this);volume.setMax(75);volume.setProgress(prefs.getInt("alert_volume",100)-25);l.addView(volume);
  volume.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar b){}public void onStopTrackingTouch(SeekBar b){}public void onProgressChanged(SeekBar b,int value,boolean fromUser){int percent=value+25;vol.setText("Alert volume: "+percent+"% of system volume");if(fromUser)prefs.edit().putInt("alert_volume",percent).apply();}});
- if(widgetLaunch)h.post(this::startMonitor);
+ if(widgetLaunch)h.post(()->{if(!State.running)getSharedPreferences("prefs",MODE_PRIVATE).edit().putInt("fixed_target",-1).apply();startMonitor();});
  }
  private void testVoiceNow(){
   final int token=++voiceTestGeneration;
@@ -97,9 +99,14 @@ public class MainActivity extends Activity {
    Toast.makeText(this,"Beep sent to media audio output",Toast.LENGTH_SHORT).show();
   }catch(RuntimeException e){Toast.makeText(this,"Unable to play test beep",Toast.LENGTH_LONG).show();}
  }
+ private void chooseTarget(){
+ if(State.running){Toast.makeText(this,"Stop monitoring before changing mode",Toast.LENGTH_SHORT).show();return;}
+ final int[] targets={30,50,60,80,100,120};String[] labels=new String[targets.length];for(int i=0;i<targets.length;i++)labels[i]=targets[i]+" km/h fixed target";
+ new AlertDialog.Builder(this).setTitle("Fixed target — NOT a detected road limit").setItems(labels,(d,i)->{getSharedPreferences("prefs",MODE_PRIVATE).edit().putInt("fixed_target",targets[i]).apply();startMonitor();}).setNegativeButton("Cancel",null).show();
+ }
  private void chooseCar(){
-  if(checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT},23);return;}
-  if(checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},24);return;}
+  if(Build.VERSION.SDK_INT>=31&&checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT},23);return;}
+  if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},24);return;}
   try{
    BluetoothManager bm=getSystemService(BluetoothManager.class);BluetoothAdapter adapter=bm==null?null:bm.getAdapter();
    if(adapter==null){Toast.makeText(this,"Bluetooth unavailable",Toast.LENGTH_LONG).show();return;}
@@ -134,7 +141,7 @@ public class MainActivity extends Activity {
  }
  @Override public void onRequestPermissionsResult(int code,String[] perms,int[] result){super.onRequestPermissionsResult(code,perms,result);if(code==10&&checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED)startMonitor();else if(code==11)launch();else if((code==23||code==24)&&result.length>0&&result[0]==PackageManager.PERMISSION_GRANTED)chooseCar();}
  @Override protected void onResume(){super.onResume();h.removeCallbacks(refresh);h.post(refresh);}
- @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);widgetLaunch=WIDGET_START.equals(intent.getAction());if(widgetLaunch)startMonitor();}
+ @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);widgetLaunch=WIDGET_START.equals(intent.getAction());if(widgetLaunch){if(!State.running)getSharedPreferences("prefs",MODE_PRIVATE).edit().putInt("fixed_target",-1).apply();startMonitor();}}
  @Override protected void onPause(){h.removeCallbacks(refresh);super.onPause();}
  @Override protected void onDestroy(){voiceTestGeneration++;if(testVoice!=null)testVoice.shutdown();super.onDestroy();}
 }
