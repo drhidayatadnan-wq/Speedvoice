@@ -16,6 +16,18 @@ public class RoadMatchTest {
   expect(RoadMatch.match(new RoadMatch.Fix(52.4005,-6.5,0,25),List.of(main))==null,"poor GPS");
   expect(RoadMatch.match(north,List.of(seg(1,-6.5,-30,-30,0))).limit==-30,"mph preserved");
   expect(RoadMatch.match(north,List.of(seg(1,-6.51,80,80,0)))==null,"distant road");
-  System.out.println("9 road matcher cases passed");
+  expect(RoadMatch.diagnose(north,List.of(seg(1,-6.5,0,0,0))).reason.contains("no explicit"),"explain absent mapped limit");
+  expect(RoadMatch.diagnose(north,List.of(main,seg(2,-6.50005,50,50,0))).reason.contains("ambiguous"),"explain conflict");
+  var tracker=new HeadingTracker();
+  expect(Double.isNaN(tracker.update(52.4,-6.5,4,0,false,0,false,0)),"stationary/no heading");
+  expect(Double.isNaN(tracker.update(52.4003,-6.5,4,2000,false,0,false,0)),"one leg insufficient");
+  expect(Math.abs(tracker.update(52.4006,-6.5,4,4000,false,0,false,0))<1,"two straight accurate legs recover heading");
+  tracker.clear();
+  expect(tracker.update(52.4,-6.5,4,0,true,90,true,10)==90,"native reliable bearing");
+  expect(Double.isNaN(tracker.update(52.4001,-6.5,4,1000,true,90,true,80)),"native reported poor heading rejected");
+  tracker.clear();tracker.update(52.4,-6.5,4,0,false,0,false,0);
+  tracker.update(52.4003,-6.5,4,2000,false,0,false,0);
+  expect(Double.isNaN(tracker.update(52.4003,-6.4995,4,4000,false,0,false,0)),"turn rejected");
+  System.out.println("17 road matcher and heading cases passed");
  }
 }

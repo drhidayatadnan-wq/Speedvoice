@@ -17,6 +17,7 @@ public final class GpsService extends Service implements LocationListener {
  private volatile boolean closed=false;
  private boolean busy=false,ready=false,dbFresh=false;
  private LocationManager lm;
+ private final HeadingTracker heading=new HeadingTracker();
  private TextToSpeech tts;
  private SpeechGate gate;
  private int candidate=0,count=0,announced=0;
@@ -25,8 +26,8 @@ public final class GpsService extends Service implements LocationListener {
  private static final String CHANNEL="gps_monitor";
  private final Runnable watchdog=new Runnable(){public void run(){if(closed||!State.running)return;
   long now=SystemClock.elapsedRealtime();
-  if(now-fixAt>3500){State.speed=Float.NaN;invalidate("GPS unavailable");}
-  else if(now-matchAt>3500)invalidate("Road limit unavailable");
+  if(now-fixAt>3500){heading.clear();State.speed=Float.NaN;invalidate("GPS unavailable");}
+  else if(State.limit!=0&&now-matchAt>3500)invalidate("Road limit expired — waiting for fresh match");
   notifyStatus();h.postDelayed(this,1000);
  }};
  @Override public IBinder onBind(Intent i){return null;}
@@ -74,23 +75,28 @@ public final class GpsService extends Service implements LocationListener {
  @Override public void onLocationChanged(Location l){
   if(closed||!State.running||!accepted())return;
   long now=SystemClock.elapsedRealtime(),at=l.getElapsedRealtimeNanos()/1000000,age=now-at;
-  if(l.isFromMockProvider()||age<0||age>2500||!l.hasSpeed()||!l.hasAccuracy()||l.getAccuracy()>25||!l.hasSpeedAccuracy()||l.getSpeedAccuracyMetersPerSecond()>2){sequence++;State.speed=Float.NaN;invalidate("GPS unreliable");return;}
+  if(l.isFromMockProvider()||age<0||age>2500||!l.hasSpeed()||!l.hasAccuracy()||l.getAccuracy()>25||!l.hasSpeedAccuracy()||l.getSpeedAccuracyMetersPerSecond()>2){sequence++;heading.clear();State.speed=Float.NaN;invalidate("GPS unreliable");return;}
   if(at<=fixAt)return;
   fixAt=at;State.speed=l.getSpeed()*3.6f;
   if(!ready||!dbFresh||roads==null){invalidate("Waiting for offline data");return;}
-  if(!l.hasBearing()||!l.hasBearingAccuracy()||l.getBearingAccuracyDegrees()>25||State.speed<8||l.getAccuracy()>12){sequence++;invalidate("Road match unavailable — GPS heading or accuracy insufficient");return;}
-  if(busy){sequence++;invalidate("Road matcher busy");return;}
+  if(State.speed<8||l.getAccuracy()>12){heading.clear();sequence++;invalidate(State.speed<8?"Direction unavailable while stationary or below 8 km/h":"GPS position accuracy over 12 m");return;}
+  double bearing=heading.update(l.getLatitude(),l.getLongitude(),l.getAccuracy(),at,l.hasBearing(),l.getBearing(),l.hasBearingAccuracy(),l.getBearingAccuracyDegrees());
+  if(!Double.isFinite(bearing)){sequence++;invalidate("Waiting for reliable direction of travel");return;}
+  if(busy){sequence++;invalidate("Road matcher busy — retrying");return;}
   final long token=++sequence;
-  final RoadMatch.Fix fix=new RoadMatch.Fix(l.getLatitude(),l.getLongitude(),l.getBearing(),l.getAccuracy());
+  final RoadMatch.Fix fix=new RoadMatch.Fix(l.getLatitude(),l.getLongitude(),bearing,l.getAccuracy());
   busy=true;
   worker.execute(()->{
-   RoadMatch.Result result=null;boolean fresh=false;
+   RoadMatch.Outcome result=null;boolean fresh=false;
    try{RoadDb r=roads;if(r!=null){fresh=r.fresh();if(fresh)result=r.match(fix);}}catch(Exception ignored){}
-   final RoadMatch.Result value=result;final boolean liveData=fresh;
+   final RoadMatch.Outcome value=result;final boolean liveData=fresh;
    h.post(()->{busy=false;if(closed||!State.running||token!=sequence)return;dbFresh=liveData;
     long clock=SystemClock.elapsedRealtime();
-    if(clock-at>2500||!liveData||value==null){invalidate("No confident road/explicit limit match");return;}
-    matchAt=at;handle(value.limit,clock);
+    if(clock-at>2500){invalidate("Road lookup took too long");return;}
+    if(!liveData){invalidate("Offline road data expired or invalid");return;}
+    if(value==null){invalidate("Offline road lookup failed");return;}
+    if(value.result==null){invalidate(value.reason);return;}
+    matchAt=at;handle(value.result.limit,clock);
    });
   });
  }

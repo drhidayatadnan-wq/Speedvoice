@@ -1,7 +1,7 @@
 name: Build SpeedVoice GPS
 on:
   push:
-    branches: [gps-v1.0]
+    branches: [gps-v1.1]
   workflow_dispatch:
 permissions:
   contents: write
@@ -21,7 +21,7 @@ jobs:
       - name: Test GPS matcher
         run: |
           mkdir -p /tmp/sv-test
-          javac -d /tmp/sv-test app/src/main/java/ie/speedvoice/RoadMatch.java tests/RoadMatchTest.java
+          javac -d /tmp/sv-test app/src/main/java/ie/speedvoice/RoadMatch.java app/src/main/java/ie/speedvoice/HeadingTracker.java tests/RoadMatchTest.java
           java -cp /tmp/sv-test ie.speedvoice.RoadMatchTest
       - name: Download public OSM data and build offline database
         shell: bash
@@ -50,15 +50,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cp app/build/outputs/apk/debug/app-debug.apk SpeedVoice-GPS-v1.0-debug.apk
-          TAG="gps-v1.0"
+          cp app/build/outputs/apk/debug/app-debug.apk SpeedVoice-GPS-v1.1-debug.apk
+          TAG="gps-v1.1"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" SpeedVoice-GPS-v1.0-debug.apk roads-ireland-odbl.db.gz DATA_LICENSE.md --clobber
+            gh release upload "$TAG" SpeedVoice-GPS-v1.1-debug.apk roads-ireland-odbl.db.gz DATA_LICENSE.md --clobber
           else
-            gh release create "$TAG" SpeedVoice-GPS-v1.0-debug.apk roads-ireland-odbl.db.gz DATA_LICENSE.md --target "$GITHUB_SHA" --prerelease --title "SpeedVoice GPS v1.0 — experimental offline Ireland" --notes "Experimental, not a validated safety system. Offline road data © OpenStreetMap contributors (ODbL 1.0); sourced from the public Geofabrik extract. Data may be wrong, incomplete or stale. Use posted signs and vehicle speedometer. Setup and test while parked. No accessibility or internet permission. Android 11+; actual car audio routing untested."
+            gh release create "$TAG" SpeedVoice-GPS-v1.1-debug.apk roads-ireland-odbl.db.gz DATA_LICENSE.md --target "$GITHUB_SHA" --prerelease --title "SpeedVoice GPS v1.1 — experimental offline Ireland" --notes "Experimental, not a validated safety system. Offline road data © OpenStreetMap contributors (ODbL 1.0); sourced from the public Geofabrik extract. Data may be wrong, incomplete or stale. Use posted signs and vehicle speedometer. Setup and test while parked. No accessibility or internet permission. Android 11+; actual car audio routing untested."
           fi
       - uses: actions/upload-artifact@v4
         with:
           name: SpeedVoice-GPS-debug-apk
-          path: SpeedVoice-GPS-v1.0-debug.apk
+          path: SpeedVoice-GPS-v1.1-debug.apk
           if-no-files-found: error

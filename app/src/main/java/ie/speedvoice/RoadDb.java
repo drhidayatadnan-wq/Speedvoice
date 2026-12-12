@@ -35,8 +35,8 @@ final class RoadDb implements AutoCloseable {
   try{Instant t=Instant.parse(sourceDate.isEmpty()?builtDate:sourceDate);Instant now=Instant.now();return !t.isAfter(now.plusSeconds(86400))&&Duration.between(t,now).toDays()<=90;}
   catch(Exception e){return false;}
  }
- RoadMatch.Result match(RoadMatch.Fix fix){
-  if(!fresh())return null;
+ RoadMatch.Outcome match(RoadMatch.Fix fix){
+  if(!fresh())return new RoadMatch.Outcome(null,"Offline road data expired");
   int row=(int)Math.floor((fix.lat+90)/CELL),col=(int)Math.floor((fix.lon+180)/CELL);
   String[] keys=new String[9];int i=0;
   for(int r=row-1;r<=row+1;r++)for(int c=col-1;c<=col+1;c++)keys[i++]=Long.toString(r*1000000L+c);
@@ -48,13 +48,14 @@ final class RoadDb implements AutoCloseable {
      while(true){
       long way;
       try{way=in.readLong();}catch(EOFException end){break;}
-      if(segments.size()>=30000)return null;
+      if(segments.size()>=30000)return new RoadMatch.Outcome(null,"Road tile too dense");
       segments.add(new RoadMatch.Segment(way,in.readInt()/1e6,in.readInt()/1e6,in.readInt()/1e6,in.readInt()/1e6,in.readShort(),in.readShort(),in.readByte()));
      }
-    }catch(IOException invalid){return null;}
+    }catch(IOException invalid){return new RoadMatch.Outcome(null,"Road tile data could not be decoded");}
    }
   }
-  return RoadMatch.match(fix,segments);
+  if(segments.isEmpty())return new RoadMatch.Outcome(null,"No offline road data around this location");
+  return RoadMatch.diagnose(fix,segments);
  }
  @Override public void close(){if(db!=null){db.close();db=null;}}
 }

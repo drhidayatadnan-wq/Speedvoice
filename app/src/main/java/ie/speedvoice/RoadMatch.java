@@ -19,8 +19,13 @@ final class RoadMatch {
   Result(long w,int l){way=w;limit=l;}
  }
  static double angle(double a,double b){return Math.abs(((a-b+540)%360)-180);}
- static Result match(Fix p,List<Segment> segments){
-  if(!Double.isFinite(p.lat)||!Double.isFinite(p.lon)||!Double.isFinite(p.accuracy)||!Double.isFinite(p.bearing)||p.accuracy<=0||p.accuracy>12)return null;
+ static final class Outcome {
+  final Result result; final String reason;
+  Outcome(Result r,String s){result=r;reason=s;}
+ }
+ static Result match(Fix p,List<Segment> segments){return diagnose(p,segments).result;}
+ static Outcome diagnose(Fix p,List<Segment> segments){
+  if(!Double.isFinite(p.lat)||!Double.isFinite(p.lon)||!Double.isFinite(p.accuracy)||!Double.isFinite(p.bearing)||p.accuracy<=0||p.accuracy>12)return new Outcome(null,"GPS position or heading insufficient");
   double lonScale=111320*Math.cos(Math.toRadians(p.lat)),latScale=111132;
   List<Candidate> options=new ArrayList<>(); Candidate best=null;
   for(Segment s:segments){
@@ -40,12 +45,13 @@ final class RoadMatch {
    Candidate c=new Candidate(s.way,limit,dist,delta);options.add(c);
    if(best==null||c.score<best.score)best=c;
   }
-  if(best==null||best.limit==0)return null;
+  if(best==null)return new Outcome(null,"No nearby road matches GPS position and heading");
+  if(best.limit==0)return new Outcome(null,"Nearest matched road has no explicit usable speed limit");
   for(Candidate c:options){
    if(c==best)continue;
    // Same limit on adjacent segments is harmless; unknown or conflicting nearby roads are not.
-   if(c.limit!=best.limit&&c.score<=best.score+Math.max(7,p.accuracy*.8))return null;
+   if(c.limit!=best.limit&&c.score<=best.score+Math.max(7,p.accuracy*.8))return new Outcome(null,"Nearby roads have different or unknown limits — match ambiguous");
   }
-  return new Result(best.way,best.limit);
+  return new Outcome(new Result(best.way,best.limit),"Recorded limit matched");
  }
 }
