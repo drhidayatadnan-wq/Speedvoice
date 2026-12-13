@@ -44,9 +44,6 @@ jobs:
           gradle-version: '8.9'
       - run: gradle --no-daemon assembleDebug
       - name: Package APK and ODbL data
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
         shell: bash
         run: |
           set -euo pipefail
@@ -54,8 +51,12 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: SpeedVoice-GPS-debug-apk
+          path: SpeedVoice-GPS-v1.2-debug.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Ireland-offline-data-ODbL
           path: |
-            SpeedVoice-GPS-v1.2-debug.apk
             roads-ireland-odbl.db.gz
             DATA_LICENSE.md
           if-no-files-found: error
