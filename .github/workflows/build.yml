@@ -1,10 +1,10 @@
 name: Build SpeedVoice GPS
 on:
   push:
-    branches: [gps-v1.1]
+    branches: [gps-v1.2]
   workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -43,22 +43,19 @@ jobs:
         with:
           gradle-version: '8.9'
       - run: gradle --no-daemon assembleDebug
-      - name: Publish APK and ODbL data
+      - name: Package APK and ODbL data
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         shell: bash
         run: |
           set -euo pipefail
-          cp app/build/outputs/apk/debug/app-debug.apk SpeedVoice-GPS-v1.1-debug.apk
-          TAG="gps-v1.1"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" SpeedVoice-GPS-v1.1-debug.apk roads-ireland-odbl.db.gz DATA_LICENSE.md --clobber
-          else
-            gh release create "$TAG" SpeedVoice-GPS-v1.1-debug.apk roads-ireland-odbl.db.gz DATA_LICENSE.md --target "$GITHUB_SHA" --prerelease --title "SpeedVoice GPS v1.1 — experimental offline Ireland" --notes "Experimental, not a validated safety system. Offline road data © OpenStreetMap contributors (ODbL 1.0); sourced from the public Geofabrik extract. Data may be wrong, incomplete or stale. Use posted signs and vehicle speedometer. Setup and test while parked. No accessibility or internet permission. Android 11+; actual car audio routing untested."
-          fi
+          cp app/build/outputs/apk/debug/app-debug.apk SpeedVoice-GPS-v1.2-debug.apk
       - uses: actions/upload-artifact@v4
         with:
           name: SpeedVoice-GPS-debug-apk
-          path: SpeedVoice-GPS-v1.1-debug.apk
+          path: |
+            SpeedVoice-GPS-v1.2-debug.apk
+            roads-ireland-odbl.db.gz
+            DATA_LICENSE.md
           if-no-files-found: error

@@ -38,10 +38,10 @@ final class RoadDb implements AutoCloseable {
  RoadMatch.Outcome match(RoadMatch.Fix fix){
   if(!fresh())return new RoadMatch.Outcome(null,"Offline road data expired");
   int row=(int)Math.floor((fix.lat+90)/CELL),col=(int)Math.floor((fix.lon+180)/CELL);
-  String[] keys=new String[9];int i=0;
-  for(int r=row-1;r<=row+1;r++)for(int c=col-1;c<=col+1;c++)keys[i++]=Long.toString(r*1000000L+c);
+  String[] keys=new String[15];int i=0;
+  for(int r=row-1;r<=row+1;r++)for(int c=col-2;c<=col+2;c++)keys[i++]=Long.toString(r*1000000L+c);
   ArrayList<RoadMatch.Segment> segments=new ArrayList<>();
-  try(Cursor cur=db.rawQuery("SELECT payload FROM tiles WHERE cell IN (?,?,?,?,?,?,?,?,?)",keys)){
+  try(Cursor cur=db.rawQuery("SELECT payload FROM tiles WHERE cell IN (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",keys)){
    while(cur.moveToNext()){
     byte[] compressed=cur.getBlob(0);
     try(DataInputStream in=new DataInputStream(new java.util.zip.InflaterInputStream(new ByteArrayInputStream(compressed)))){

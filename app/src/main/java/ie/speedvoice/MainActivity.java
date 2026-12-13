@@ -21,7 +21,7 @@ public final class MainActivity extends Activity {
  @Override public void onCreate(Bundle b){super.onCreate(b);
   ScrollView sc=new ScrollView(this);LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);int p=(int)(20*getResources().getDisplayMetrics().density);l.setPadding(p,p,p,p);sc.addView(l);setContentView(sc);
   TextView title=new TextView(this);title.setText("SpeedVoice GPS");title.setTextSize(34);l.addView(title);
-  TextView sub=new TextView(this);sub.setText("Experimental v1.1 • Ireland & Northern Ireland\nIndependent offline GPS road matching. Not a native Android Auto app. Start while parked, then use Google Maps or Android Auto. Audio routing varies by car.");sub.setTextSize(16);l.addView(sub);
+  TextView sub=new TextView(this);sub.setText("Experimental v1.2 • Ireland & Northern Ireland\nListen for “Ahead” about 7 seconds before a mapped change on a clear road. The current limit stays active until the change is detected. Not a native Android Auto app. Start while parked, then use Google Maps or Android Auto. Audio routing varies by car.");sub.setTextSize(16);l.addView(sub);
   status=new TextView(this);status.setTextSize(20);status.setPadding(0,p,0,p);l.addView(status);
   button(l,"Start GPS monitoring",()->{if(!prefs().getBoolean("gps_consent",false))consent(()->start());else start();});
   button(l,"Stop monitoring",()->stopService(new Intent(this,GpsService.class)));
@@ -46,7 +46,7 @@ public final class MainActivity extends Activity {
   if(test!=null){test.shutdown();test=null;}
   test=new TextToSpeech(this,result->h.post(()->{if(isDestroyed()||test==null||result!=TextToSpeech.SUCCESS)return;
    test.setLanguage(Locale.UK);test.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
-   test.speak("SpeedVoice GPS audio test. This is a test only.",TextToSpeech.QUEUE_FLUSH,null,"test");
+   test.speak("Test only. Ahead, 50 kilometres per hour.",TextToSpeech.QUEUE_FLUSH,null,"test");
   }));
  }
  @Override protected void onResume(){super.onResume();h.removeCallbacks(refresh);h.post(refresh);}

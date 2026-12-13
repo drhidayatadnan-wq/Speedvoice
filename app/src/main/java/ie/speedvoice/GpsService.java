@@ -20,6 +20,7 @@ public final class GpsService extends Service implements LocationListener {
  private final HeadingTracker heading=new HeadingTracker();
  private TextToSpeech tts;
  private SpeechGate gate;
+ private final RoadMatch.Preview preview=new RoadMatch.Preview();
  private int candidate=0,count=0,announced=0;
  private long fixAt=0,matchAt=0,firstMatch=0,lastWarning=-100000,aboveSince=-1;
  private long sequence=0;
@@ -68,6 +69,7 @@ public final class GpsService extends Service implements LocationListener {
   return START_NOT_STICKY;
  }
  private void invalidate(String why){
+  preview.clear();
   if(State.limit!=0&&gate!=null)gate.cancel();
   State.limit=0;candidate=0;count=0;firstMatch=0;aboveSince=-1;lastWarning=-100000;announced=0;
   if(ready&&!dbFresh)State.status="Road data expired or invalid — alerts disabled";else if(ready)State.status=why;
@@ -97,6 +99,15 @@ public final class GpsService extends Service implements LocationListener {
     if(value==null){invalidate("Offline road lookup failed");return;}
     if(value.result==null){invalidate(value.reason);return;}
     matchAt=at;handle(value.result.limit,clock);
+    if(State.limit==0 || gate==null || State.muted){preview.clear();return;}
+    RoadMatch.Ahead ahead=value.result.ahead;
+    if(preview.update(ahead,l.getSpeed(),at)&&clock-at<1200){
+     int current=State.limit;
+     String id=ahead.key;
+     preview.mark();
+     gate.offer("Ahead, "+spoken(ahead.limit)+".",0,
+       ()->valid(current)&&preview.live(id,SystemClock.elapsedRealtime()));
+    }
    });
   });
  }
